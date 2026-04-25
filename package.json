@@ -1,0 +1,21 @@
+{
+  "name": "egglytics",
+  "private": true,
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "dev:docker": "docker compose up -d",
+    "dev:docker:down": "docker compose down -v",
+    "dev:web": "pnpm -C apps/web dev",
+    "dev:local-site": "pnpm -C examples/local-site dev",
+    "dev:api": "dotnet watch --project apps/api",
+    "dev": "concurrently -k -n docker,api,web,local -c blue,green,magenta,yellow \"pnpm dev:docker\" \"pnpm dev:api\" \"pnpm dev:web\" \"pnpm dev:local-site\"",
+    "build": "pnpm -r build && dotnet build apps/api",
+    "lint": "pnpm -r lint",
+    "format": "prettier . -w"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "prettier": "^3.6.2"
+  }
+}
+
