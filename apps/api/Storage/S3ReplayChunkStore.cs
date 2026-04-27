@@ -17,12 +17,14 @@ public sealed class S3ReplayChunkStore : IReplayChunkStore
         _options = options.Value;
 
         var creds = new BasicAWSCredentials(_options.AccessKey, _options.SecretKey);
+        var isHttp = _options.Endpoint.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
         var cfg = new AmazonS3Config
         {
             ServiceURL = _options.Endpoint,
             ForcePathStyle = true,
-            RegionEndpoint = RegionEndpoint.GetBySystemName(_options.Region),
+            UseHttp = isHttp,
         };
+
         _s3 = new AmazonS3Client(creds, cfg);
     }
 
@@ -57,6 +59,7 @@ public sealed class S3ReplayChunkStore : IReplayChunkStore
             InputStream = body,
             AutoCloseStream = false,
             ContentType = contentType,
+            UseChunkEncoding = false,
             Headers =
             {
                 ContentEncoding = contentEncoding,
@@ -78,6 +81,18 @@ public sealed class S3ReplayChunkStore : IReplayChunkStore
 
         var url = _s3.GetPreSignedURL(req);
         return Task.FromResult(new Uri(url));
+    }
+
+    public async Task<Stream> OpenReadAsync(string objectKey, CancellationToken ct)
+    {
+        var res = await _s3.GetObjectAsync(new GetObjectRequest
+        {
+            BucketName = _options.Bucket,
+            Key = objectKey
+        }, ct);
+
+        // Caller disposes the returned stream.
+        return res.ResponseStream;
     }
 }
 

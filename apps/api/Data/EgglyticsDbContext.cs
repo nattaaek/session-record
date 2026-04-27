@@ -44,6 +44,7 @@ public sealed class EgglyticsDbContext : DbContext
             b.Property(x => x.Url).HasMaxLength(2000);
             b.Property(x => x.UserAgent).HasMaxLength(2000);
             b.Property(x => x.UserId).HasMaxLength(200);
+            b.Property(x => x.MetadataJson).HasColumnType("jsonb");
             b.HasIndex(x => new { x.ProjectId, x.StartedAt });
             b.HasOne(x => x.Project)
                 .WithMany()

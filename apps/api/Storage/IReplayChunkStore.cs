@@ -14,5 +14,7 @@ public interface IReplayChunkStore
 
     Task<string> GetObjectKey(Guid sessionId, Guid chunkId);
     Task<Uri> GetPresignedGetUrlAsync(string objectKey, TimeSpan expiresIn);
+
+    Task<Stream> OpenReadAsync(string objectKey, CancellationToken ct);
 }
 

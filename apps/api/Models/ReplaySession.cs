@@ -10,6 +10,7 @@ public sealed class ReplaySession
     public string? UserAgent { get; set; }
     public int? ViewportWidth { get; set; }
     public int? ViewportHeight { get; set; }
+    public string? MetadataJson { get; set; }
 
     public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? EndedAt { get; set; }
