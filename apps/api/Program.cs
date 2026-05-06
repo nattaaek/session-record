@@ -10,6 +10,20 @@ using Egglytics.Api.Models;
 using Egglytics.Api.Storage;
 using Microsoft.Extensions.Options;
 
+static string? ResolvePostgresConnectionString(IConfiguration configuration)
+{
+    var cs = configuration.GetConnectionString("Default");
+    if (!string.IsNullOrWhiteSpace(cs))
+        return cs;
+
+    cs = configuration["EGGLYTICS_DATABASE_URL"];
+    if (!string.IsNullOrWhiteSpace(cs))
+        return cs;
+
+    cs = configuration["DATABASE_URL"];
+    return string.IsNullOrWhiteSpace(cs) ? null : cs;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 if (builder.Environment.IsDevelopment())
@@ -24,11 +38,19 @@ if (builder.Environment.IsDevelopment())
 builder.Services.AddSingleton<ApiKeyService>();
 builder.Services.Configure<S3Options>(builder.Configuration.GetSection("S3"));
 
-var pgConn = builder.Configuration.GetConnectionString("Default");
+var pgConn = ResolvePostgresConnectionString(builder.Configuration);
 if (builder.Environment.IsProduction() && string.IsNullOrWhiteSpace(pgConn))
 {
     throw new InvalidOperationException(
-        "Production requires ConnectionStrings:Default (PostgreSQL). Set env ConnectionStrings__Default on the workload. appsettings.Development.json is not loaded in Production.");
+        """
+        Production has no PostgreSQL connection string in configuration.
+        Set one of these on the workload:
+          - ConnectionStrings__Default="<full Npgsql connection string>"
+          - EGGLYTICS_DATABASE_URL="<same string>"
+          - DATABASE_URL="<same string>"
+        Use double underscore in env names (ConnectionStrings__Default), not a colon.
+        appsettings.Development.json is not loaded when ASPNETCORE_ENVIRONMENT=Production.
+        """);
 }
 
 builder.Services.AddDbContext<EgglyticsDbContext>(opt =>
