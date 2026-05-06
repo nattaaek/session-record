@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using System.IO.Compression;
 using System.Text;
@@ -23,10 +24,16 @@ if (builder.Environment.IsDevelopment())
 builder.Services.AddSingleton<ApiKeyService>();
 builder.Services.Configure<S3Options>(builder.Configuration.GetSection("S3"));
 
+var pgConn = builder.Configuration.GetConnectionString("Default");
+if (builder.Environment.IsProduction() && string.IsNullOrWhiteSpace(pgConn))
+{
+    throw new InvalidOperationException(
+        "Production requires ConnectionStrings:Default (PostgreSQL). Set env ConnectionStrings__Default on the workload. appsettings.Development.json is not loaded in Production.");
+}
+
 builder.Services.AddDbContext<EgglyticsDbContext>(opt =>
 {
-    var cs = builder.Configuration.GetConnectionString("Default");
-    opt.UseNpgsql(cs);
+    opt.UseNpgsql(pgConn);
 });
 
 builder.Services.AddSingleton<IReplayChunkStore, S3ReplayChunkStore>();
@@ -64,7 +71,21 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<EgglyticsDbContext>();
-    await db.Database.EnsureCreatedAsync();
+    var cfg = scope.ServiceProvider.GetRequiredService<IConfiguration>();
+    var skipDbInit =
+        cfg.GetValue<bool>("SkipDbInit")
+        || string.Equals(Environment.GetEnvironmentVariable("SKIP_DB_INIT"), "true", StringComparison.OrdinalIgnoreCase);
+    var ensureCreated = !app.Environment.IsProduction() && !skipDbInit;
+
+    if (ensureCreated)
+    {
+        await db.Database.EnsureCreatedAsync();
+    }
+    else
+    {
+        app.Logger.LogInformation(
+            "Skipping EF EnsureCreated (Production or SkipDbInit/SKIP_DB_INIT); schema should come from migrations.");
+    }
 
     var s3 = scope.ServiceProvider.GetRequiredService<IOptions<S3Options>>().Value;
     app.Logger.LogInformation("S3 config: endpoint={Endpoint} bucket={Bucket} region={Region} accessKey={AccessKey}",
@@ -83,6 +104,46 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
+if (app.Environment.IsDevelopment())
+{
+    app.UseDeveloperExceptionPage();
+}
+else
+{
+    app.UseExceptionHandler(errorApp =>
+    {
+        errorApp.Run(async context =>
+        {
+            var feature = context.Features.Get<IExceptionHandlerFeature>();
+            var ex = feature?.Error;
+            var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("HttpUnhandled");
+            if (ex is null)
+            {
+                logger.LogError("Unhandled exception (no error on IExceptionHandlerFeature) for {Method} {Path}", context.Request.Method, context.Request.Path);
+                context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                return;
+            }
+
+            logger.LogError(ex,
+                "Unhandled {Method} {Path}: {ExceptionType}: {Message}",
+                context.Request.Method,
+                context.Request.Path,
+                ex.GetType().FullName,
+                ex.Message);
+
+            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+            context.Response.ContentType = "application/json; charset=utf-8";
+            await context.Response.WriteAsJsonAsync(new
+            {
+                error = "Internal server error",
+                traceId = context.TraceIdentifier,
+                exceptionType = ex.GetType().FullName,
+                message = ex.Message
+            });
+        });
+    });
+}
+
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
@@ -97,6 +158,16 @@ app.MapGet("/healthz", () => Results.Ok(new { ok = true }))
     .WithOpenApi();
 
 // Admin-like endpoints (no auth yet; will be secured later)
+app.MapGet("/api/projects", async (EgglyticsDbContext db) =>
+{
+    var rows = await db.Projects
+        .OrderByDescending(p => p.CreatedAt)
+        .Select(p => new { id = p.Id, name = p.Name, createdAt = p.CreatedAt })
+        .ToListAsync();
+    return Results.Ok(rows);
+})
+.WithOpenApi();
+
 app.MapPost("/api/projects", async (EgglyticsDbContext db, ProjectCreateRequest req) =>
 {
     var p = new Project { Id = Guid.NewGuid(), Name = req.Name };
