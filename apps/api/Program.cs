@@ -138,27 +138,41 @@ else
         {
             var feature = context.Features.Get<IExceptionHandlerFeature>();
             var ex = feature?.Error;
+            var traceId = context.TraceIdentifier;
             var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("HttpUnhandled");
             if (ex is null)
             {
-                logger.LogError("Unhandled exception (no error on IExceptionHandlerFeature) for {Method} {Path}", context.Request.Method, context.Request.Path);
+                logger.LogError(
+                    "Unhandled exception (no error on IExceptionHandlerFeature) for {Method} {Path} (traceId: {TraceId})",
+                    context.Request.Method,
+                    context.Request.Path,
+                    traceId);
                 context.Response.StatusCode = StatusCodes.Status500InternalServerError;
                 return;
             }
 
+            var root = ex;
+            while (root.InnerException is not null)
+            {
+                root = root.InnerException;
+            }
+
             logger.LogError(ex,
-                "Unhandled {Method} {Path}: {ExceptionType}: {Message}",
+                "Unhandled {Method} {Path} (traceId: {TraceId}): {ExceptionType}: {Message}. Root: {RootExceptionType}: {RootMessage}",
                 context.Request.Method,
                 context.Request.Path,
+                traceId,
                 ex.GetType().FullName,
-                ex.Message);
+                ex.Message,
+                root.GetType().FullName,
+                root.Message);
 
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
             context.Response.ContentType = "application/json; charset=utf-8";
             await context.Response.WriteAsJsonAsync(new
             {
                 error = "Internal server error",
-                traceId = context.TraceIdentifier,
+                traceId,
                 exceptionType = ex.GetType().FullName,
                 message = ex.Message
             });
